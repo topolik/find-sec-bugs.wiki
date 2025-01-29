@@ -34,14 +34,6 @@ Why is reverse call order so important? Because this way it can first analyze th
 
 ## Analysis considerations and drawbacks
 
-**Inter-procedural or intra-procedural**
-
-Both taint analysis layers are trying to be inter-procedural - connecting multiple methods. To keep the state after each method intra-procedural analysis:
-1. TaintDataflow analysis is pushing the derived result of the analyzed method (output taint) back into taint config class. Methods analyzed in a reverse call order (from bottom up) ensure to first process methods that don't depend on others. It derives how the method manipulates it's parameters (arguments) and what is the taint of the method call and stores it for later use. This is useful when another method calls the already analyzed method, the result taint config is used to reason about method arguments and return value.
-2. Sink detectors are saving call site + parent method when a taint hits their sinks. This helps propagate the sink up in the CFG when the data flows into the method using method parameters.
-
-So the implementation is building the information bottom-up on both sides (1) TaintDataflow analysis is deriving how data is tainted through the CFG (2) how sinks are called with data through CFG, until we analyze all methods. Then we can say if a sink is hit with real user input or method is not used, despite having a vulnerability.
-
 
 **CPU + Memory drawbacks**
 
@@ -53,6 +45,15 @@ Memory drawback: the whole process have to save the whole package of data in mem
 CPU drawback: each analyzed class bytecode is processed several times, once during TaintDataflow and then every time with every Detector. Since TaintAnalysis is stateless it executes the dataflow every time for a specified code block.
 
 So the more files are analyzed the bigger memory consumption is and more CPU it takes to traverse through memory structures. Hence it's discouraged to analyze everything at once unless you have lot of CPU+Memory.
+
+
+**Inter-procedural or intra-procedural**
+
+Both taint analysis layers are trying to be inter-procedural - connecting multiple methods. To keep the state after each method intra-procedural analysis:
+1. TaintDataflow analysis saves result of the method analysis. It derives how the method manipulates it's parameters (arguments) and what is the return taint and then stores it for later use in `TaintConfig`.
+2. Sink Detectors are saving call site + parent method when unsafe taint hits their sink in local storage. This helps propagate the sink up in the CFG.
+
+So the implementation is building the information bottom-up on both sides (1) TaintDataflow analysis is deriving how data is tainted through the CFG (2) and how sinks are called with data through CFG, until we analyze all methods. Then we can say when a sink is hit with a real user input or unused (despite having a vulnerability).
 
 **Context sensitivity**
 
