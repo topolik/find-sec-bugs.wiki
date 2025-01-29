@@ -42,10 +42,9 @@ Memory drawback: the whole process have to save the whole package of data in mem
 * There are derived new method configs during taint data flow
 * There are derived sinks and their propagation saved in each detector run
 
-CPU drawback: each analyzed class bytecode is processed several times, once during TaintDataflow and then every time with every Detector. Since TaintAnalysis is stateless it executes the dataflow every time for a specified code block.
+CPU drawback: each analyzed class bytecode is processed several times, once during TaintDataflow and then every time with every Detector. Since TaintDataflow keeps only partial flow information (code block start+end facts) it has to execute partial data flow every time we ask for an instruction in a middle of a code block.
 
-So the more files are analyzed the bigger memory consumption is and more CPU it takes to traverse through memory structures. Hence it's discouraged to analyze everything at once unless you have lot of CPU+Memory.
-
+So the more files are analyzed the bigger memory consumption is and more CPU it takes. Hence it's discouraged to analyze everything at once unless you have a lot of CPU+Memory.
 
 **Inter-procedural or intra-procedural**
 
@@ -73,36 +72,90 @@ There are other general limitations impacting the analysis results:
 For such cases the analysis implementation use UNKNOWN taint for data and report also sinks that are "not called". This ensure all true-positives are found, but also many false-positives :) 
 
 
-----
-
 # Code Overview
 
 FindSecBugs exports 2 main features to FindBugs (SpotBugs) related to the taint data flow analysis:
-* `TaintDataflow` analysis for analyzing methods
-* Taint data flow Analysis Detectors inheriting from `Detector` -> `AbstractTaintDetector` -> `AbstractInjectionDetector` -> `BasicInjectionDetector` for analyzing sinks
+* `TaintDataflow` analysis for analyzing taint data flow inside methods.
+* Taint data flow Analysis Detectors inheriting from `Detector` -> `AbstractTaintDetector` -> `AbstractInjectionDetector` -> `BasicInjectionDetector` for analyzing sinks.
 
 Beside it also contains other detectors that are based on the classic `Detector` interface or `OpcodeStackDetector`.
 
-There are basically 3 types of Taint states 
+There are basically 3 types of Taint states
 * TAINTED - means the data contains user input. The list of methods producing user input is manually updated in [taint-config](https://github.com/find-sec-bugs/find-sec-bugs/tree/master/findsecbugs-plugin/src/main/resources/taint-config) directory.
 * UNKNOWN - means the data is coming from a source that is not known, like a method parameter, unknown method call
 * SAFE - means the data is known to be safe, coming from manually configured taint config, safe method return value, a constant or similar.
 
 ----
 
-## TaintDataflow 
+## TaintDataflow - Layer 1
 
 
-# Analysis Registration
-
+### Taint Analysis Registration
 
 The analysis is registered into FindBugs (SpotBugs) by:
 * findbugs.xml: `<EngineRegistrar class="com.h3xstream.findsecbugs.taintanalysis.EngineRegistrar"/>`
 * EngineRegistrar:  `new TaintDataflowEngine().registerWith(cache);`
 * TaintDataflowEngine: `iac.registerMethodAnalysisEngine(TaintDataflow.class, this);`
 
+There's nothing important there beside the registration.
+
+### Triggering Taint Analysis
+
 Any code in FindBugs (SpotBugs) can request a method taint analysis by calling: `Global.getAnalysisCache().getMethodAnalysis(TaintDataflow.class, methodDescriptor);` which triggers `com.h3xstream.findsecbugs.taintanalysis.TaintDataflowEngine#analyze` (in case it's not already cached by global analysis cache).
 
+The analysis is actually triggered from taint detectors. FindBugs (SpotBugs) calls `com.h3xstream.findsecbugs.injection.AbstractTaintDetector#visitClassContext` which lists class methods in a reverse call order and then performs analysis on each of the method in `AbstractTaintDetector#analyzeMethod`.
+
+`AbstractTaintDetector#analyzeMethod` is responsible for triggering "layer 1" by obtaining TaintDataflow analysis by calling [`AbstractTaintDetector#getTaintDataFlow`](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.13.0/findsecbugs-plugin/src/main/java/com/h3xstream/findsecbugs/injection/AbstractTaintDetector.java#L109) -> `Global.getAnalysisCache().getMethodAnalysis(TaintDataflow.class, descriptor)`
+
+This is how the method taint data flow analysis is triggered in `com.h3xstream.findsecbugs.taintanalysis.TaintDataflowEngine#analyze`.
+
+One important thing is that `TaintDataflowEngine` keeps an instance of `TaintConfig` that holds content of TXT files about outer world methods and fields and will be used to save derived analysis result.
+
+### Analysis Execution
+
+`TaintDataflowEngine#analyze` 
+1. Initializes TaintAnalysis (with TaintFrameModelingVisitor) and TaintDataflow.
+2. Executes the dataflow
+3. Finishes the analysis.
+
+**Initialization**
+
+Initialization - nothing important, perhaps only that TaintFrameModelingVisitor creates `TaintMethodConfig` to be saved later into global `TaintConfig` as the analysis result.
 
 
-There's nothing important with this calls, it's used only for registering 
+**Dataflow execution**
+
+... Where the magic happens ...
+
+FindBugs' (SpotBugs') `Dataflow` execution is the most interesting part. I won't explain how it works because I don't understand it fully and I'm constantly surprised that it works. The important part is that it's using `CFG` (Control Flow Graph) with `FrameDataflowAnalysis` to navigate `Frame`s with data through the code execution. 
+
+Important to say that each Frame models JVM's operand stack for instructions to act on. So every instruction block have it's Frame. The taint analysis pushes and works with `Taint`s instead of real values like JVM would be doing - modelling Taint flow through the method instead of real values.
+
+1. `TaintAnalysis` initializes new `TaintFrame` when we enter the analyzed method (`#initEntryFact`) with taints for incoming method parameters
+2. DataFlow iterates through CFG blocks and analyze each block instruction by calling `TaintAnalysis#transferInstruction`.
+    1. TaintAnalysis is implemented in a way that it triggers `TaintFrameModelingVisitor` for every instruction visited. 
+    2. The visitor does it's magic with TaintFrame based on the instruction and then it leaves.
+3. DataFlow transfers from one block to another through "an edge" via `TaintAnalysis#meetInto` and usually only merges the two stacks (from->to) with `TaintAnalysis#mergeValues`.
+4. DataFlow transfers into return instruction where `TaintFrameModelingVisitor#visitARETURN` and `#visitReturnInstruction` computes method result.
+
+**Finalization**
+
+Analysis finishes - Here the analysis saves the result calling `TaintFrameModelingVisitor#finishAnalysis` that saves the method config into a global `TaintConfig` instance. When other method calls this analyzed method we will know what Taint it produces based on incoming arguments/parameters.
+
+Sometimes the analysis doesn't finish and throw DataflowAnalysisException "Too many iterations". This is because `BasicAbstractDataflowAnalysis` caches block's start+finish facts and DataFlow repeats data flow analysis through CFG unless it finds a fixed point - no change to every block's result fact. Some methods can be too complex with too many edges and DataFlow analysis is unable to find a stable fixed point within the default 97 cycles, in such cases it's important to increase `dataflow.maxiters` System property.
+
+## Next steps
+
+Once a method has it's own TaintDataflow it's saved into global `AnalysisCache` to be used when needed. Which is right after when we match sinks.
+
+# Sink matching - Layer 2
+
+Matching sinks with taints continues right after deriving method taint data flow analysis.
+
+# Analyzing Sink Locations
+
+To find sinks `AbstractTaintDetector#analyzeMethod()` now iterates over bytecode to find method invocation and analyze it using 
+[AbstractTaintDetector#analyzeLocation()](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.13.0/findsecbugs-plugin/src/main/java/com/h3xstream/findsecbugs/injection/AbstractTaintDetector.java#L126)
+
+
+... to be continued
