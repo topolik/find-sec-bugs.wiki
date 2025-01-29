@@ -152,7 +152,7 @@ Once a method has it's own TaintDataflow it's saved into global `AnalysisCache` 
 
 Matching sinks with taints continues right after deriving method taint data flow analysis.
 
-# Analyzing Sink Locations
+## Analyzing Sink Locations
 
 To find sinks `AbstractTaintDetector#analyzeMethod()` now iterates over bytecode to find method invocation and analyze it using 
 [AbstractTaintDetector#analyzeLocation()](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.13.0/findsecbugs-plugin/src/main/java/com/h3xstream/findsecbugs/injection/AbstractTaintDetector.java#L126)
