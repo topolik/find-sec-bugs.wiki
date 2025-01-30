@@ -149,22 +149,22 @@ Analysis finishes - Here the analysis saves the result calling `TaintFrameModeli
 
 Sometimes the analysis doesn't finish and throw DataflowAnalysisException "Too many iterations". This is because `BasicAbstractDataflowAnalysis` caches block's start+finish facts and DataFlow repeats data flow analysis through CFG unless it finds a fixed point - no change to every block's result fact. Some methods can be too complex with too many edges and DataFlow analysis is unable to find a stable fixed point within the default 97 cycles, in such cases it's important to increase `dataflow.maxiters` System property.
 
-## Next steps
+### Next steps
 
 Once a method has it's own TaintDataflow it's saved into global `AnalysisCache` to be used when needed. Which is right after when we match sinks.
 
-# Sink matching - Phase 2
+## Sink matching - Phase 2
 
 Matching sinks with taints continues right after deriving method taint data flow analysis.
 
-## Entering Sink Locations Analysis
+### Entering Sink Locations Analysis
 
 To find sinks `AbstractTaintDetector#analyzeMethod()` now iterates over method bytecode to find method invocation and analyze it using 
 [AbstractTaintDetector#analyzeLocation()](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.13.0/findsecbugs-plugin/src/main/java/com/h3xstream/findsecbugs/injection/AbstractTaintDetector.java#L126)
 
 Once it finds a method call it divs into `#analyzeLocation()`, implemented in `AbstractInjectionDetector#analyzeLocation()`.
 
-## Analyzing Sink Location
+### Analyzing Sink Location
 
 The goal is to find whether current method invocation is matching:
 1, Either manually configured (static) sinks for this detector
@@ -189,7 +189,7 @@ Hence the sink analysis is executed in 2 steps:
 
 Both steps work similarly. They analyze taints flowing into the "sink method" as method arguments. If the arguments are not influenced by external conditions (parameters) then we can report bug directly. But when the sink arguments are influenced by "method in subject" parameters then the analysis registers "method in subject" to be also sink leading to the sink method eventually.
 
-### Checking Static Sinks
+#### Checking Static Sinks
 
 When checking static sink the analysis is checking `Taint` of sink arguments. Thanks to already finished TaintDataflow analysis there is a prepared TaintFrame stack full of Taints for every instruction. 
 
@@ -204,7 +204,7 @@ On the other hand, when Taint has no parameters then there are no external sourc
 
 Of course there can be other external sources of the Taint beside parameters that influence the method behaviour. For example object fields or other invoked method calls in the "method in subject". But the analysis is not using them for sink propagation and rather [mark them as "taint sources"](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.13.0/findsecbugs-plugin/src/main/java/com/h3xstream/findsecbugs/injection/AbstractInjectionDetector.java#L95).
 
-### Checking Derived Sinks
+#### Checking Derived Sinks
 
 This check is similar to checking static sinks with the difference that:
 1. We will get multiple (all) sinks in the invoked method - all call sites that we derived earlier
@@ -223,7 +223,7 @@ And again, when the final Taint is influenced by incoming parameters the analysi
 And when the final Taint is NOT influenced by incoming "method in subject" parameters then we can update underlying propagated sink to be called with [SAFE/UNKONWN/TAINTED taint from this call site](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.13.0/findsecbugs-plugin/src/main/java/com/h3xstream/findsecbugs/injection/AbstractInjectionDetector.java#L186)
 
 
-# Reporting
+## Reporting
 
 When FindBugs (SpotBugs) finishes a pass with processing of all detectors on all classes in the current pass there's reporting phase. Each detector is called with '#finishPass()' method that transfers to [`AbstractInjectionDetector#report()`](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.13.0/findsecbugs-plugin/src/main/java/com/h3xstream/findsecbugs/injection/AbstractInjectionDetector.java#L63).
 
