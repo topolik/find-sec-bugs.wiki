@@ -172,7 +172,7 @@ The goal is to find whether current method invocation is matching:
 
 Hence the sink analysis is executed in 2 steps:
 1. [Check derived sinks](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.13.0/findsecbugs-plugin/src/main/java/com/h3xstream/findsecbugs/injection/AbstractInjectionDetector.java#L81) to see if there's a record of propagated sink
-2. [Check static sinks](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.13.0/findsecbugs-plugin/src/main/java/com/h3xstream/findsecbugs/injection/AbstractInjectionDetector.java#L81-L82) and receive arguments that can be injectable
+2. [Check static sinks](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.13.0/findsecbugs-plugin/src/main/java/com/h3xstream/findsecbugs/injection/AbstractInjectionDetector.java#L82-L111) and receive arguments that can be injectable
 
 
 > For the sake of clarity I'm going to introduce a naming convention in this text.
@@ -251,8 +251,7 @@ The visitor [puts a `State.SAFE` Taint onto the stack](https://github.com/find-s
 
 #### TaintFrameModelingVisitor.visitInvoke()
 
-The most important method is [TaintFrameModelingVisitor#visitInvoke()](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.13.0/findsecbugs-plugin/src/main/java/com/h3xstream/findsecbugs/taintanalysis/TaintFrameModelingVisitor.java#L573)
-
+The most important method is [TaintFrameModelingVisitor#visitInvoke()](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.13.0/findsecbugs-plugin/src/main/java/com/h3xstream/findsecbugs/taintanalysis/TaintFrameModelingVisitor.java#L573). This method is the one that configures Taints in TaintFrame for sink matching.
 
 Method [retrieves TaintMethodConfig](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.13.0/findsecbugs-plugin/src/main/java/com/h3xstream/findsecbugs/taintanalysis/TaintFrameModelingVisitor.java#L576) for the invoked method. The config is actually a "receipt" from TXT files in [taint-config directory](https://github.com/find-sec-bugs/find-sec-bugs/tree/version-1.13.0/findsecbugs-plugin/src/main/resources/taint-config) that says:
 1. How the taints of method arguments transfer into return value Taint
@@ -283,15 +282,3 @@ Hence [the code](https://github.com/find-sec-bugs/find-sec-bugs/blob/version-1.1
 In the end this method pulls invoked method parameters from stack and pushes the return value. It actually removes arguments (`Taint`s) from `TaintFrame` and pushes return value (`Taint`) back to `TaintFrame`.
 
 Then it calls an extension point for additional visitors to be able to react.
-
-#### Other TaintFrameModelingVisitor methods
-
-**TaintFrameModelingVisitor.handleStoreInstruction() and handleLoadInstruction()**
-
-These methods are interesting because they model variable assignment and loading from a variable. They are called by all load and store instructions.
-
-They are important to track Taints on the stack that represents variable.
-
-**TaintFrameModelingVisitor.visitARETURN()**
-
-[ARETURN](https://docs.oracle.com/javase/specs/jvms/se23/html/jvms-6.html#jvms-6.5.areturn) 
